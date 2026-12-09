@@ -16,6 +16,8 @@ from langchain_community.vectorstores import Chroma
 from langchain_core.documents import Document
 import models
 from database import engine, get_db
+from pypdf import PdfReader
+
 
 # --- INITIALIZATION ---
 app = FastAPI()
@@ -40,17 +42,35 @@ models.Base.metadata.create_all(bind=engine)
 class PolicyQuery(BaseModel):
     question: str
 
-# 1. Define the Ground-Truth Knowledge Base
-hostel_rules = [
-    Document(page_content="Curfew Policy: Standard entry closes at 10:00 PM. Students participating in authorized coding competitions (e.g., Hack Heist) may return up to 2:00 AM if an approved Gate Pass is presented.", metadata={"source": "Warden Rulebook v1.2"}),
-    Document(page_content="Maintenance Policy: Electrical and flooding issues are dispatched immediately. Routine carpentry is handled Tuesdays and Thursdays.", metadata={"source": "Maintenance SLA"}),
-    Document(page_content="Leave Policy: Any leave exceeding 3 days requires an email confirmation from the registered guardian to the warden.", metadata={"source": "Leave Guidelines"})
-]
+# 1. Load Ground-Truth Knowledge Base from rulebook.pdf (with fallback rules)
+def load_policy_documents():
+    pdf_path = os.path.join(os.path.dirname(__file__), "rulebook.pdf")
+    docs = []
+
+    if os.path.exists(pdf_path):
+        reader = PdfReader(pdf_path)
+        for page_num, page in enumerate(reader.pages, start=1):
+            text = (page.extract_text() or "").strip()
+            if text:
+                docs.append(
+                    Document(
+                        page_content=text,
+                        metadata={"source": f"Hostel Rulebook (Page {page_num})"}
+                    )
+                )
+
+    if not docs:
+        docs = [
+            Document(page_content="Curfew Policy: Standard entry closes at 10:00 PM. Students participating in authorized coding competitions (e.g., Hack Heist) may return up to 2:00 AM if an approved Gate Pass is presented.", metadata={"source": "Warden Rulebook v1.2"}),
+            Document(page_content="Maintenance Policy: Electrical and flooding issues are dispatched immediately. Routine carpentry is handled Tuesdays and Thursdays.", metadata={"source": "Maintenance SLA"}),
+            Document(page_content="Leave Policy: Any leave exceeding 3 days requires an email confirmation from the registered guardian to the warden.", metadata={"source": "Leave Guidelines"})
+        ]
+    return docs
 
 # 2. Convert text to mathematical vectors and store in ChromaDB
 embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-001")
-vector_db = Chroma.from_documents(hostel_rules, embeddings, collection_name="dorm_policies")
-retriever = vector_db.as_retriever(search_kwargs={"k": 1})
+vector_db = Chroma.from_documents(load_policy_documents(), embeddings, collection_name="dorm_policies")
+retriever = vector_db.as_retriever(search_kwargs={"k": 2})
 
 # 3. Initialize the LangChain LLM
 rag_llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
