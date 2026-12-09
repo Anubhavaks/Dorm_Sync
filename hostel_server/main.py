@@ -363,7 +363,7 @@ def ask_policy(
     # 2. Generate a strictly grounded answer
     prompt = f"""
     You are the official Dorm_Sync AI assistant. 
-    Answer the student's question based STRICTLY on the provided Context. 
+    Answer the student's question based STRICTLY on the provided Context using clean plain text (no ** markdown asterisks). 
     If the Context does not contain the answer, say "Please consult the Warden directly."
     
     Context: '{context}'
@@ -371,10 +371,20 @@ def ask_policy(
     """
     
     response = rag_llm.invoke(prompt)
+
+    if isinstance(response.content, list):
+        clean_answer = "\n".join(
+            block.get("text", "") if isinstance(block, dict) else str(block)
+            for block in response.content
+            if not isinstance(block, dict) or block.get("type") == "text"
+        ).strip()
+    else:
+        clean_answer = str(response.content).strip()
     
     return {
         "status": "success",
-        "answer": response.content,
+        "answer": clean_answer,
+        "source": source_doc,
         "exact_source": source_doc,
         "retrieved_context": context
     }
